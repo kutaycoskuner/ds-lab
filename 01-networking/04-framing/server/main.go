@@ -15,27 +15,6 @@ func main() {
 
 	fmt.Println("listening on", listener.Addr())
 
-	// conn, err := listener.Accept()
-	// if err != nil {
-	// 	fmt.Println("cannot accept:", err)
-	// 	return
-	// }
-	// fmt.Println("client connected from", conn.RemoteAddr())
-	// // conn.Close()
-
-	// defer conn.Close()
-
-	// buffer := make([]byte, 1024)
-	// for {
-	// 	n, err := conn.Read(buffer)
-	// 	if err != nil {
-	// 		fmt.Println("connection ended:", err)
-	// 		return
-	// 	}
-	// 	fmt.Printf("received %d bytes: %q\n", n, buffer[:n])
-	// 	conn.Write(buffer[:n])
-	// }
-
 	for {
 		conn, err := listener.Accept()
 		if err != nil {

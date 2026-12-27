@@ -24,7 +24,25 @@ How two programs find each other and exchange messages, built up to a server tha
 - **Goroutine**: a function that runs alongside the rest of the program, started with `go`
     - why: each client gets its own, so a slow client doesn't block the others
 
+## The code
+
+- one folder per step in [01-networking/](../01-networking/); each is a complete program that still runs
+- a new step starts as a copy of the previous folder
+- to see what a step changed: in VS Code, right-click one `main.go` → Select for Compare, right-click the other → Compare with Selected
+
+    | Folder | What it adds | Problem it shows or solves |
+    |---|---|---|
+    | [01-accept-one](../01-networking/01-accept-one/main.go) | listen on a port, accept one client, stop | what a connection and a port are |
+    | [02-echo](../01-networking/02-echo/main.go) | read bytes and send them back | a second client gets no answer |
+    | [03-many-clients](../01-networking/03-many-clients/main.go) | accept in a loop, one goroutine per client | many clients at once; messages can melt together |
+    | [04-framing](../01-networking/04-framing/) | `server/` reads one message per line; `client/` sends two | where one message ends; a message can't contain a newline |
+    | [05-length-prefix](../01-networking/05-length-prefix/) | a 4-byte length header before each message | messages may contain anything, newlines included |
+
 ## Steps
+
+- every server step: Terminal 1 (server), from the repository root; it keeps running, Ctrl+C stops it
+- every client step: Terminal 2 (client), or Terminal 3 for a second client
+- only one server can use port 9000 at a time: stop the running one before starting another step's
 
 1. **Measure what happens before a page appears.**
     - order: DNS → TCP → TLS → HTTP
@@ -47,40 +65,84 @@ How two programs find each other and exchange messages, built up to a server tha
         | First byte | 24 ms | 22 ms |
         | Total | 341 ms | 158 ms |
 
-2. **Start the echo server**: [01-networking/echo-server/main.go](../01-networking/echo-server/main.go)
-    - Terminal 1 (server), from the repository root; it keeps running, Ctrl+C stops it
+2. **Accept one client**: [01-accept-one](../01-networking/01-accept-one/main.go)
+    - Terminal 1 (server)
         ```bash
-        go run ./01-networking/echo-server
+        go run ./01-networking/01-accept-one
         ```
-    - expect: `listening on 127.0.0.1:9000`
-3. **Connect as a client and send text.**
-    - Terminal 2 (client); type a line and press Enter
-    - <windows>
-        ```powershell
-        curl.exe telnet://127.0.0.1:9000
-        ```
-    - <macos, linux>
+    - expect in Terminal 1: `listening on 127.0.0.1:9000`; the server waits in `Accept()`
+    - Terminal 2 (client)
+        - <windows>
+            ```powershell
+            Test-NetConnection 127.0.0.1 -Port 9000
+            ```
+        - <macos, linux>
+            ```bash
+            nc -z 127.0.0.1 9000
+            ```
+    - expect in Terminal 1: `client connected from 127.0.0.1:56108`, then the server ends
+3. **Echo what a client sends**: [02-echo](../01-networking/02-echo/main.go)
+    - Terminal 1 (server)
         ```bash
-        nc 127.0.0.1 9000
+        go run ./01-networking/02-echo
         ```
+    - Terminal 2 (client): type a line and press Enter
+        - <windows>
+            ```powershell
+            curl.exe telnet://127.0.0.1:9000
+            ```
+        - <macos, linux>
+            ```bash
+            nc 127.0.0.1 9000
+            ```
     - expect in Terminal 2: the same line comes back
-    - expect in Terminal 1: `client connected from 127.0.0.1:54223`, then `127.0.0.1:54223 sent: "asdf"`
-4. **Connect a second client while the first stays connected.**
-    - Terminal 3 (client B): the same command as in step 3
-    - expect: both clients get their own text back; Terminal 1 shows two different client ports
-5. **See what `go` does.**
-    - in `main`, change `go handle(conn)` to `handle(conn)`, restart the server, repeat step 4
-    - expect: client B gets nothing back while client A is connected
-    - change it back to `go handle(conn)` afterwards
-6. **Send two messages from a program**: [01-networking/echo-client/main.go](../01-networking/echo-client/main.go)
-    - Terminal 1 (server): the echo server is running
-    - Terminal 2 (client); it sends `hello` and `world`, prints nothing and ends by itself
+    - expect in Terminal 1: `received 6 bytes: "hello\n"`
+    - then Terminal 3 (client B), the same command, while client A stays connected
+    - expect in Terminal 3: nothing comes back until client A disconnects
+4. **Serve many clients at once**: [03-many-clients](../01-networking/03-many-clients/main.go)
+    - Terminal 1 (server)
         ```bash
-        go run ./01-networking/echo-client
+        go run ./01-networking/03-many-clients
+        ```
+    - Terminal 2 (client A) and Terminal 3 (client B): connect as in step 3 and type in both
+    - expect: both get their own text back; Terminal 1 shows two different client ports
+    - try: remove `go` in front of `handle(conn)` and repeat; client B waits again
+5. **Frame messages: one per line**: [04-framing](../01-networking/04-framing/)
+    - Terminal 1 (server)
+        ```bash
+        go run ./01-networking/04-framing/server
+        ```
+    - Terminal 2 (client): sends `hello` and `world`, prints nothing and ends by itself
+        ```bash
+        go run ./01-networking/04-framing/client
         ```
     - expect in Terminal 1: `sent: "hello"` and `sent: "world"` on two lines
+    - the same client against [03-many-clients](../01-networking/03-many-clients/main.go), with the newlines removed, gave `sent 10 bytes: "helloworld"`
+    - a two-line poem sent as one message, `"roses are red\nviolets are blue\n"`, arrives as 2 messages: the end marker is inside the data
+6. **Frame messages with a length header**: [05-length-prefix](../01-networking/05-length-prefix/)
+    - the client sends 4 bytes with the message length, then the message
+    - first the new client against the old `04-framing` server
+        - Terminal 1 (server)
+            ```bash
+            go run ./01-networking/04-framing/server
+            ```
+        - Terminal 2 (client)
+            ```bash
+            go run ./01-networking/05-length-prefix/client
+            ```
+        - expect in Terminal 2: `sent header [0 0 0 31] and 31 bytes of message`
+        - expect in Terminal 1: `sent: "\x00\x00\x00\x1froses are red"` and `sent: "violets are blue"`: the old server glues the header to the text and still splits at newlines
+    - then both sides on the new protocol
+        - Terminal 1 (server): Ctrl+C, then
+            ```bash
+            go run ./01-networking/05-length-prefix/server
+            ```
+        - Terminal 2 (client): the same client command as above
+        - expect in Terminal 1: one line, `sent 31 bytes: "roses are red\nviolets are blue\n"`
 
-## How the echo server works
+## How the server works
+
+- as in [04-framing/server](../01-networking/04-framing/server/main.go)
 
 1. `net.Listen` reserves port 9000
 2. `listener.Accept()` waits for a client and returns the connection
@@ -104,6 +166,21 @@ How two programs find each other and exchange messages, built up to a server tha
     | reads raw bytes (`conn.Read`) | `hello` `world` | one message: `helloworld` |
     | reads one message per line | `hello\n` `world\n` | two messages: `hello`, `world` |
 
+- how the length header works, as in [05-length-prefix](../01-networking/05-length-prefix/)
+
+    ```text
+    [0 0 0 31] roses are red\nviolets are blue\n
+     header     exactly 31 bytes of message
+    ```
+
+    1. client: `binary.BigEndian.PutUint32` writes the length into 4 bytes; the header is sent first, then the message
+    2. server: `io.ReadFull(conn, header)` waits until exactly 4 bytes are there; a plain `conn.Read` may return fewer, because TCP can deliver them in pieces
+    3. server: `binary.BigEndian.Uint32(header)` turns the 4 bytes back into the number
+    4. server: a second `io.ReadFull` reads exactly that many bytes: the message
+    - **big endian**: the most significant byte comes first, as numbers are written; many file formats use little endian; both sides only have to agree
+    - why a fixed 4-byte header: the server has to know how much to read before it knows anything else; a header whose size varies would need its own end marker
+    - `%q` shows bytes that aren't printable as `\x` plus their hexadecimal value: `\x1f` is 31
+
 - two common ways to frame
 
     | | Newline after each message | Length before each message |
@@ -121,9 +198,14 @@ How two programs find each other and exchange messages, built up to a server tha
 - one measurement tells little: network times vary on every run
 - TCP delivers bytes, not messages: several sends can arrive as one, and one send can arrive in pieces
 - client and server must follow the same framing rule
+- an end marker fails when it can appear in the data; a length header works for any content
+- a protocol change needs both sides at once: two correct programs on different protocols still produce garbage
+- `return` in `main` ends the whole program; in a client's goroutine it ends only that client
 - in Go, errors are ordinary return values: check `err != nil` after every network call
 - connected doesn't mean served: the operating system completes the handshake before the program accepts the client
 - a bug that needs two clients at the same time can't be seen with one
+- `go run` compiles what is saved on disk, not what is open in the editor
+- keep each step as its own runnable folder: the problem stays visible, not only remembered
 
 ## Problems
 
@@ -132,8 +214,18 @@ How two programs find each other and exchange messages, built up to a server tha
 - removing `go` seems to change nothing → only one client is connected → keep client A connected while testing client B
 - `sent 10 bytes: "helloworld"` → two messages were sent with nothing between them → end each message with `\n` and read by line
 - `wsarecv: An established connection was aborted` → the client ended before the server's echo reached it → harmless; only that client's goroutine ends
+- a change has no effect → the file wasn't saved → save, then `go run` again
+- `02-echo` stops when its client leaves → `return` in `main` ends the program → serve clients in `handle` goroutines, as in `03-many-clients`
+- a command typed in a terminal does nothing → that terminal still runs `curl`, so the text went to the server → Ctrl+C until the `PS ...>` prompt is back
+- the poem arrives as 2 messages → the newline end marker is inside the message → length header (`05-length-prefix`)
+
+## Open questions
+
+- the server trusts the header: what happens when a client sends `[255 255 255 255]`, a length of about 4 billion?
 
 ## Changes
 
+- 2026-12-27 — step 05-length-prefix added: length header, protocol mismatch, why fixed size; open question on untrusted lengths
+- 2026-12-27 — code split into one folder per step (01-accept-one to 04-framing); steps rewritten to run each stage; new section "The code"
 - 2026-12-13 — framing added: one message per line, echo client, server reads lines instead of raw bytes
 - 2026-12-13 — page created: path of a web request, ports, echo server, many clients
