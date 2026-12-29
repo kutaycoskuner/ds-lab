@@ -38,6 +38,7 @@ How two programs find each other and exchange messages, built up to a server tha
     | [04-framing](../01-networking/04-framing/) | `server/` reads one message per line; `client/` sends two | where one message ends; a message can't contain a newline |
     | [05-length-prefix](../01-networking/05-length-prefix/) | a 4-byte length header before each message | messages may contain anything, newlines included |
     | [06-max-size](../01-networking/06-max-size/) | `server/` refuses lengths over 1 MB; `bad-client/` announces 4 GB and sends nothing | a number from the network can't be trusted |
+    | [07-timeouts](../01-networking/07-timeouts/) | a read deadline before every message: 10 s of silence closes the connection | a silent client holds a connection forever |
 
 ## Steps
 
@@ -156,6 +157,23 @@ How two programs find each other and exchange messages, built up to a server tha
         ```
     - expect in Terminal 2: `sent header [255 255 255 255] and no message`, then `server closed the connection: <nil>`; `<nil>` means a clean close
     - expect in Terminal 1: `announced 4294967295 bytes, limit is 1048576: closing connection`; the server keeps running for other clients
+8. **Disconnect silent clients**: [07-timeouts](../01-networking/07-timeouts/)
+    - Terminal 1 (server)
+        ```bash
+        go run ./01-networking/07-timeouts/server
+        ```
+    - Terminal 2 (client): connect and type nothing
+        - <windows>
+            ```powershell
+            curl.exe telnet://127.0.0.1:9000
+            ```
+        - <macos, linux>
+            ```bash
+            nc 127.0.0.1 9000
+            ```
+    - expect in Terminal 1, about 10 s after `client connected from`: `connection ended: read tcp 127.0.0.1:9000->127.0.0.1:62873: i/o timeout`; Terminal 2 returns to its prompt
+    - then the same command again, type `hello` and press Enter
+    - expect in Terminal 1: `announced 1751477356 bytes, limit is 1048576: closing connection`: the server reads `hell` (`0x68 0x65 0x6c 0x6c`) as the length header
 
 ## How the server works
 
@@ -213,6 +231,21 @@ How two programs find each other and exchange messages, built up to a server tha
     - 1 MB is far more than a command like `SET name kutay` (about 15 bytes) needs
     - a fixed limit, not "memory ÷ current clients": a limit that moves when clients join would reject a message that was fine a moment ago
     - total memory is bounded by `max message size × max clients`; a limit on clients comes later
+    - `1024 * 1024` is written as a product to be readable as "1 MB"; Go computes a `const` while compiling, so it costs nothing when the server runs
+
+- why a read deadline, as in [07-timeouts](../01-networking/07-timeouts/server/main.go)
+    - without one, `io.ReadFull` waits forever for a client that sends nothing, or sends part of a message and stops; its connection and goroutine stay in use
+    - `conn.SetReadDeadline(time.Now().Add(idleTimeout))`: a read still waiting at that moment returns the error `i/o timeout`, and the existing `if err != nil` closes the connection
+    - a deadline is a point in time ("give up at 15:00:10"), not a duration
+
+        | | set once, at connect | set again before every message |
+        |---|---|---|
+        | limits | the whole connection | the silence between messages |
+        | good client, a message every 5 s, for a minute | cut off at 10 s | never cut off |
+        | silent client | cut off at 10 s | cut off at 10 s |
+
+    - it is set before the header and covers the message too, so a client that sends half a message and stops is cut off as well
+    - 10 s is short for a test; real servers pick from how often their clients talk (often minutes), and long-lived clients send small "still here" messages (heartbeats, phase 5)
 
 - two common ways to frame
 
@@ -241,6 +274,8 @@ How two programs find each other and exchange messages, built up to a server tha
 - keep each step as its own runnable folder: the problem stays visible, not only remembered
 - never trust a number from the network: check it before using it, since a bug or an attacker can send any value
 - in Go, `:=` only works inside a function; at the top of a file use `const` (never changes) or `var`
+- every wait on the network needs a limit: a server that waits forever can be filled by clients that do nothing
+- a client on a different protocol also sends garbage numbers: plain text `hello` became a length of about 1.7 GB
 
 ## Problems
 
@@ -254,12 +289,15 @@ How two programs find each other and exchange messages, built up to a server tha
 - a command typed in a terminal does nothing → that terminal still runs `curl`, so the text went to the server → Ctrl+C until the `PS ...>` prompt is back
 - the poem arrives as 2 messages → the newline end marker is inside the message → length header (`05-length-prefix`)
 - `syntax error: non-declaration statement outside function body` → `x := ...` at the top of a file → use `const x = ...`
+- no `i/o timeout` after 10 s → an older step's server was still running → stop it with Ctrl+C, start the `07-timeouts` server
 
 ## Open questions
 
-- a client can announce 10 bytes, send 3 and go silent: the server waits in `io.ReadFull` forever → timeouts, next step
+- TCP repeats lost bytes and keeps their order; what changes when nothing does that? → UDP, next step
 
 ## Changes
+
+- 2026-12-29 — step 07-timeouts added: read deadline before every message, silent client and plain-text tests, once vs every message table
 
 - 2026-12-29 — step 06-max-size added: length checked before `make`, bad client test, 05 vs 06 table; open question moved on to silent clients
 - 2026-12-27 — step 05-length-prefix added: length header, protocol mismatch, why fixed size; open question on untrusted lengths
