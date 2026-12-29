@@ -39,6 +39,7 @@ How two programs find each other and exchange messages, built up to a server tha
     | [05-length-prefix](../01-networking/05-length-prefix/) | a 4-byte length header before each message | messages may contain anything, newlines included |
     | [06-max-size](../01-networking/06-max-size/) | `server/` refuses lengths over 1 MB; `bad-client/` announces 4 GB and sends nothing | a number from the network can't be trusted |
     | [07-timeouts](../01-networking/07-timeouts/) | a read deadline before every message: 10 s of silence closes the connection | a silent client holds a connection forever |
+    | [08-udp](../01-networking/08-udp/) | the echo over UDP: `server/`, `client/` with a 1 s answer deadline, `lossy-server/` that drops about 30% of packets | what TCP did for us: no handshake, no resend, lost packets stay lost |
 
 ## Steps
 
@@ -174,6 +175,27 @@ How two programs find each other and exchange messages, built up to a server tha
     - expect in Terminal 1, about 10 s after `client connected from`: `connection ended: read tcp 127.0.0.1:9000->127.0.0.1:62873: i/o timeout`; Terminal 2 returns to its prompt
     - then the same command again, type `hello` and press Enter
     - expect in Terminal 1: `announced 1751477356 bytes, limit is 1048576: closing connection`: the server reads `hell` (`0x68 0x65 0x6c 0x6c`) as the length header
+9. **Echo over UDP**: [08-udp](../01-networking/08-udp/)
+    - UDP and TCP ports are separate: a TCP server on 9000 doesn't block a UDP one
+    - first the client with no server running, Terminal 2 (client)
+        ```bash
+        go run ./01-networking/08-udp/client
+        ```
+    - expect in Terminal 2, about 1 s per line: `message 1 -> no answer: read udp ...: i/o timeout` up to `message 5`; no "connection refused", because nothing checked that a server is there
+    - then with the server, Terminal 1 (server)
+        ```bash
+        go run ./01-networking/08-udp/server
+        ```
+    - Terminal 2 (client): the same client command
+    - expect in Terminal 2: `message 1 -> "message 1"` up to `message 5`
+    - expect in Terminal 1: five lines `127.0.0.1:... sent 9 bytes: "message 1"`
+    - then the lossy server, Terminal 1 (server): Ctrl+C, then
+        ```bash
+        go run ./01-networking/08-udp/lossy-server
+        ```
+    - Terminal 2 (client): the same client command, 2 or 3 times; every run differs
+    - expect in Terminal 1: `sent "message 4": DROPPED` for some messages, `echoed` for the rest
+    - expect in Terminal 2: `no answer: ... i/o timeout` for each dropped message
 
 ## How the server works
 
@@ -247,6 +269,27 @@ How two programs find each other and exchange messages, built up to a server tha
     - it is set before the header and covers the message too, so a client that sends half a message and stops is cut off as well
     - 10 s is short for a test; real servers pick from how often their clients talk (often minutes), and long-lived clients send small "still here" messages (heartbeats, phase 5)
 
+- how UDP differs from TCP, as in [08-udp](../01-networking/08-udp/)
+
+    | | TCP | UDP |
+    |---|---|---|
+    | connection | handshake first, then a stream of bytes | none: each packet is sent to an address |
+    | lost data | sent again automatically | gone |
+    | order | as sent | can change |
+    | message borders | none: framing needed | each packet is one message |
+    | server code | `Accept`, one `conn` and goroutine per client | one socket, one loop: `ReadFrom` tells who sent it, `WriteTo` answers |
+    | used for | web, databases, most protocols | DNS, video calls, games: a late answer is worse than a lost one |
+
+    - no length header needed: the packet borders are the message borders
+    - the size limit is the server's own buffer (2048 bytes here), not a number from the client; the UDP maximum is about 64 KB
+    - the timeout moves to the client: the server holds nothing per client, but the client waits for an answer that may never come
+    - on one machine packets are almost never lost: there is no network in between, so `lossy-server` drops about 30% on purpose
+- why a lost answer is a problem
+    - the client only sees "no answer"; it can't tell a lost request from a lost answer
+    - sending again is safe for an echo, but not for `add 100 € to my account`: if only the answer was lost, the money is added twice
+    - the fix: the client gives each request an ID and keeps it for every retry; the server remembers finished IDs and their answers, and repeats the answer instead of the work
+    - a request that is safe to repeat is **idempotent**: "set balance to 100 €" is, "add 100 €" isn't (phase 2)
+
 - two common ways to frame
 
     | | Newline after each message | Length before each message |
@@ -276,6 +319,9 @@ How two programs find each other and exchange messages, built up to a server tha
 - in Go, `:=` only works inside a function; at the top of a file use `const` (never changes) or `var`
 - every wait on the network needs a limit: a server that waits forever can be filled by clients that do nothing
 - a client on a different protocol also sends garbage numbers: plain text `hello` became a length of about 1.7 GB
+- with UDP, "no server", "request lost" and "answer lost" look the same to the sender: silence until the deadline
+- a retry can do the work twice: requests need IDs, or must be safe to repeat (idempotent)
+- to test failures, cause them on purpose: a local network almost never loses anything
 
 ## Problems
 
@@ -293,9 +339,11 @@ How two programs find each other and exchange messages, built up to a server tha
 
 ## Open questions
 
-- TCP repeats lost bytes and keeps their order; what changes when nothing does that? → UDP, next step
+- a message sent to one client should reach every client: how does the server know all its connections, and what if two goroutines write at once? → chat server, next step
 
 ## Changes
+
+- 2026-12-30 — step 08-udp added: UDP echo, client deadline, lossy server, TCP vs UDP table, lost answers and idempotency
 
 - 2026-12-29 — step 07-timeouts added: read deadline before every message, silent client and plain-text tests, once vs every message table
 

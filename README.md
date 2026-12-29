@@ -23,7 +23,7 @@
         - [Lessons](docs/00-setup.md#lessons)
         - [Problems](docs/00-setup.md#problems)
 - Networking
-    - [01 Networking](docs/01-networking.md): path of a web request, ports, TCP echo server, many clients at once, framing messages, length prefix, maximum message size, timeouts
+    - [01 Networking](docs/01-networking.md): path of a web request, ports, TCP echo server, many clients at once, framing messages, length prefix, maximum message size, timeouts, UDP
         - [What & why](docs/01-networking.md#what--why)
         - [The code](docs/01-networking.md#the-code)
         - [Steps](docs/01-networking.md#steps)
@@ -46,7 +46,8 @@ ds-lab/
 │   ├── 04-framing/         # one message per line (server/, client/)
 │   ├── 05-length-prefix/   # 4-byte length header (server/, client/)
 │   ├── 06-max-size/        # refuse lengths over 1 MB (server/, client/, bad-client/)
-│   └── 07-timeouts/        # disconnect clients silent for 10 s
+│   ├── 07-timeouts/        # disconnect clients silent for 10 s
+│   └── 08-udp/             # echo over UDP, with a server that drops packets (server/, client/, lossy-server/)
 ├── docs/                   # one page per topic: what & why, steps, lessons, problems
 └── go.mod                  # Go module: github.com/kutaycoskuner/ds-lab
 ```
@@ -61,10 +62,10 @@ ds-lab/
 
 ```bash
 # Terminal 1 (server)
-go run ./01-networking/07-timeouts/server
+go run ./01-networking/08-udp/lossy-server
 
 # Terminal 2 (client)
-go run ./01-networking/07-timeouts/client
+go run ./01-networking/08-udp/client
 ```
 
 - the expected output of each step is in its docs page, under Steps
