@@ -37,6 +37,7 @@ How two programs find each other and exchange messages, built up to a server tha
     | [03-many-clients](../01-networking/03-many-clients/main.go) | accept in a loop, one goroutine per client | many clients at once; messages can melt together |
     | [04-framing](../01-networking/04-framing/) | `server/` reads one message per line; `client/` sends two | where one message ends; a message can't contain a newline |
     | [05-length-prefix](../01-networking/05-length-prefix/) | a 4-byte length header before each message | messages may contain anything, newlines included |
+    | [06-max-size](../01-networking/06-max-size/) | `server/` refuses lengths over 1 MB; `bad-client/` announces 4 GB and sends nothing | a number from the network can't be trusted |
 
 ## Steps
 
@@ -139,6 +140,22 @@ How two programs find each other and exchange messages, built up to a server tha
             ```
         - Terminal 2 (client): the same client command as above
         - expect in Terminal 1: one line, `sent 31 bytes: "roses are red\nviolets are blue\n"`
+7. **Refuse messages that are too big**: [06-max-size](../01-networking/06-max-size/)
+    - Terminal 1 (server)
+        ```bash
+        go run ./01-networking/06-max-size/server
+        ```
+    - Terminal 2 (client): the normal client still works
+        ```bash
+        go run ./01-networking/06-max-size/client
+        ```
+    - expect in Terminal 1: `sent 31 bytes: ...` as in step 6
+    - Terminal 2 (client): the bad client, header `[255 255 255 255]` and no message
+        ```bash
+        go run ./01-networking/06-max-size/bad-client
+        ```
+    - expect in Terminal 2: `sent header [255 255 255 255] and no message`, then `server closed the connection: <nil>`; `<nil>` means a clean close
+    - expect in Terminal 1: `announced 4294967295 bytes, limit is 1048576: closing connection`; the server keeps running for other clients
 
 ## How the server works
 
@@ -181,6 +198,22 @@ How two programs find each other and exchange messages, built up to a server tha
     - why a fixed 4-byte header: the server has to know how much to read before it knows anything else; a header whose size varies would need its own end marker
     - `%q` shows bytes that aren't printable as `\x` plus their hexadecimal value: `\x1f` is 31
 
+- why a maximum message size, as in [06-max-size](../01-networking/06-max-size/server/main.go)
+    - a 4-byte header can announce up to 4,294,967,295 bytes (about 4 GB)
+    - `make([]byte, length)` reserves that memory at once, before any of the message arrives
+    - so the length is checked first: over `maxMessageSize` (1 MB) the server prints why and closes that one connection
+    - closing is the only safe answer: without reading the message, the server no longer knows where the next header starts
+
+        | | 05: trusts the header | 06: checks the header first |
+        |---|---|---|
+        | bad client sends `[255 255 255 255]` | tries to reserve 4 GB; if there isn't enough memory, Go stops the whole server (`fatal error: runtime: out of memory`), dropping every client | closes that one connection; other clients go on |
+        | if the 4 GB was reserved | `io.ReadFull` waits forever for bytes that never come; the 4 GB stays taken | — |
+        | cost | none | one `if`; messages over 1 MB are impossible |
+
+    - 1 MB is far more than a command like `SET name kutay` (about 15 bytes) needs
+    - a fixed limit, not "memory ÷ current clients": a limit that moves when clients join would reject a message that was fine a moment ago
+    - total memory is bounded by `max message size × max clients`; a limit on clients comes later
+
 - two common ways to frame
 
     | | Newline after each message | Length before each message |
@@ -206,6 +239,8 @@ How two programs find each other and exchange messages, built up to a server tha
 - a bug that needs two clients at the same time can't be seen with one
 - `go run` compiles what is saved on disk, not what is open in the editor
 - keep each step as its own runnable folder: the problem stays visible, not only remembered
+- never trust a number from the network: check it before using it, since a bug or an attacker can send any value
+- in Go, `:=` only works inside a function; at the top of a file use `const` (never changes) or `var`
 
 ## Problems
 
@@ -218,13 +253,15 @@ How two programs find each other and exchange messages, built up to a server tha
 - `02-echo` stops when its client leaves → `return` in `main` ends the program → serve clients in `handle` goroutines, as in `03-many-clients`
 - a command typed in a terminal does nothing → that terminal still runs `curl`, so the text went to the server → Ctrl+C until the `PS ...>` prompt is back
 - the poem arrives as 2 messages → the newline end marker is inside the message → length header (`05-length-prefix`)
+- `syntax error: non-declaration statement outside function body` → `x := ...` at the top of a file → use `const x = ...`
 
 ## Open questions
 
-- the server trusts the header: what happens when a client sends `[255 255 255 255]`, a length of about 4 billion?
+- a client can announce 10 bytes, send 3 and go silent: the server waits in `io.ReadFull` forever → timeouts, next step
 
 ## Changes
 
+- 2026-12-29 — step 06-max-size added: length checked before `make`, bad client test, 05 vs 06 table; open question moved on to silent clients
 - 2026-12-27 — step 05-length-prefix added: length header, protocol mismatch, why fixed size; open question on untrusted lengths
 - 2026-12-27 — code split into one folder per step (01-accept-one to 04-framing); steps rewritten to run each stage; new section "The code"
 - 2026-12-13 — framing added: one message per line, echo client, server reads lines instead of raw bytes
