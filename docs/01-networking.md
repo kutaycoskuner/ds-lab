@@ -40,6 +40,7 @@ How two programs find each other and exchange messages, built up to a server tha
     | [06-max-size](../01-networking/06-max-size/) | `server/` refuses lengths over 1 MB; `bad-client/` announces 4 GB and sends nothing | a number from the network can't be trusted |
     | [07-timeouts](../01-networking/07-timeouts/) | a read deadline before every message: 10 s of silence closes the connection | a silent client holds a connection forever |
     | [08-udp](../01-networking/08-udp/) | the echo over UDP: `server/`, `client/` with a 1 s answer deadline, `lossy-server/` that drops about 30% of packets | what TCP did for us: no handshake, no resend, lost packets stay lost |
+    | [09-chat](../01-networking/09-chat/server/main.go) | a shared list of clients, guarded by a mutex; every line goes to all other clients | goroutines that share data |
 
 ## Steps
 
@@ -196,6 +197,26 @@ How two programs find each other and exchange messages, built up to a server tha
     - Terminal 2 (client): the same client command, 2 or 3 times; every run differs
     - expect in Terminal 1: `sent "message 4": DROPPED` for some messages, `echoed` for the rest
     - expect in Terminal 2: `no answer: ... i/o timeout` for each dropped message
+10. **Chat between terminals**: [09-chat](../01-networking/09-chat/server/main.go)
+    - Terminal 1 (server)
+        ```bash
+        go run ./01-networking/09-chat/server
+        ```
+    - expect in Terminal 1: `chat server listening on 127.0.0.1:9000`
+    - Terminal 2 (client A) and Terminal 3 (client B): the same command in both; each stays connected
+        - <windows>
+            ```powershell
+            curl.exe telnet://127.0.0.1:9000
+            ```
+        - <macos, linux>
+            ```bash
+            nc 127.0.0.1 9000
+            ```
+    - expect in Terminal 2: `127.0.0.1:... joined` when client B connects
+    - Terminal 2 (client A): type `hi all`, Enter
+    - expect in Terminal 3 and Terminal 1: `127.0.0.1:...: hi all`
+    - Terminal 3 (client B): Ctrl+C
+    - expect in Terminal 2: `127.0.0.1:... left`; Terminal 1 keeps running and serves the others
 
 ## How the server works
 
@@ -290,6 +311,38 @@ How two programs find each other and exchange messages, built up to a server tha
     - the fix: the client gives each request an ID and keeps it for every retry; the server remembers finished IDs and their answers, and repeats the answer instead of the work
     - a request that is safe to repeat is **idempotent**: "set balance to 100 €" is, "add 100 €" isn't (phase 2)
 
+- why a mutex, as in [09-chat](../01-networking/09-chat/server/main.go)
+    - the chat server keeps one list of connections, `clients`, used by every client's goroutine: join adds, leave deletes, broadcast reads
+    - goroutines can run at the same moment on different CPU cores, so there is no "whichever comes first"; their steps interleave
+    - a Go map changed and read at the same time can stop the whole program: `fatal error: concurrent map iteration and map write`
+    - `mu.Lock()` waits until no other goroutine holds the lock, then takes it; `mu.Unlock()` gives it back
+    - the mutex is declared once, at the top of the file next to `clients`: a lock declared inside `handle` would be a new one per goroutine and protect nothing
+    - the lock is needed for reading too: reading is only safe when nobody changes the data at the same moment
+    - when a mutex is needed
+
+        | Data | Used by | Changed? | Mutex? |
+        |---|---|---|---|
+        | `clients` in 09-chat | every client's goroutine | yes: join, leave | yes |
+        | `header`, `message` in 05-07 | only its own client's goroutine | yes | no |
+        | `maxMessageSize`, `idleTimeout` | every goroutine | no: `const` | no |
+
+    - cost: while one goroutine holds the lock, the others wait; `broadcast` writes to every client under the lock, so one very slow client slows everyone (backpressure, phase 7)
+    - the alternative: one goroutine owns the list and the others send it messages through a **channel** (phase 2)
+
+- why clients talk only to the server
+    - each chat client has one connection, to the server, and knows no other client's address; the server relays every line
+    - this shape is **client-server** (a hub); the other is **peer-to-peer**, where every member connects to every other
+
+        | | Through a server (09-chat) | Peer-to-peer |
+        |---|---|---|
+        | connections for 4 / 100 clients | 4 / 100 | 6 / 4,950, one per pair |
+        | who knows the addresses | only the server | everyone must know everyone |
+        | order of messages | the server decides one order for all | each peer may see a different order |
+        | the server breaks | nobody can chat | the others go on |
+        | used by | chat apps, most web services | BitTorrent, some games, video calls |
+
+    - the server is a **single point of failure**: the fix is several servers that talk to each other while clients talk to one of them (replication, phase 4; Raft, phase 6)
+
 - two common ways to frame
 
     | | Newline after each message | Length before each message |
@@ -322,6 +375,8 @@ How two programs find each other and exchange messages, built up to a server tha
 - with UDP, "no server", "request lost" and "answer lost" look the same to the sender: silence until the deadline
 - a retry can do the work twice: requests need IDs, or must be safe to repeat (idempotent)
 - to test failures, cause them on purpose: a local network almost never loses anything
+- a mutex is needed when several goroutines share data and at least one changes it; the number of clients doesn't decide it
+- one lock for one piece of shared data, declared next to it; every goroutine must use the same lock
 
 ## Problems
 
@@ -339,9 +394,11 @@ How two programs find each other and exchange messages, built up to a server tha
 
 ## Open questions
 
-- a message sent to one client should reach every client: how does the server know all its connections, and what if two goroutines write at once? → chat server, next step
+- phase 1 is complete; next is phase 2: HTTP by hand over a raw TCP socket, then the first version of the key-value store
 
 ## Changes
+
+- 2026-12-30 — step 09-chat added: shared client list, mutex, when a mutex is needed, client-server vs peer-to-peer; phase 1 complete
 
 - 2026-12-30 — step 08-udp added: UDP echo, client deadline, lossy server, TCP vs UDP table, lost answers and idempotency
 

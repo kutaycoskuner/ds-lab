@@ -23,7 +23,7 @@
         - [Lessons](docs/00-setup.md#lessons)
         - [Problems](docs/00-setup.md#problems)
 - Networking
-    - [01 Networking](docs/01-networking.md): path of a web request, ports, TCP echo server, many clients at once, framing messages, length prefix, maximum message size, timeouts, UDP
+    - [01 Networking](docs/01-networking.md): path of a web request, ports, TCP echo server, many clients at once, framing messages, length prefix, maximum message size, timeouts, UDP, chat server with a mutex
         - [What & why](docs/01-networking.md#what--why)
         - [The code](docs/01-networking.md#the-code)
         - [Steps](docs/01-networking.md#steps)
@@ -47,7 +47,8 @@ ds-lab/
 │   ├── 05-length-prefix/   # 4-byte length header (server/, client/)
 │   ├── 06-max-size/        # refuse lengths over 1 MB (server/, client/, bad-client/)
 │   ├── 07-timeouts/        # disconnect clients silent for 10 s
-│   └── 08-udp/             # echo over UDP, with a server that drops packets (server/, client/, lossy-server/)
+│   ├── 08-udp/             # echo over UDP, with a server that drops packets (server/, client/, lossy-server/)
+│   └── 09-chat/            # every line goes to all clients; shared list guarded by a mutex
 ├── docs/                   # one page per topic: what & why, steps, lessons, problems
 └── go.mod                  # Go module: github.com/kutaycoskuner/ds-lab
 ```
@@ -62,10 +63,10 @@ ds-lab/
 
 ```bash
 # Terminal 1 (server)
-go run ./01-networking/08-udp/lossy-server
+go run ./01-networking/09-chat/server
 
-# Terminal 2 (client)
-go run ./01-networking/08-udp/client
+# Terminal 2 (client A) and Terminal 3 (client B): type a line in one, it appears in the other
+curl.exe telnet://127.0.0.1:9000
 ```
 
 - the expected output of each step is in its docs page, under Steps
